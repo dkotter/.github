@@ -177,9 +177,13 @@ fi
 
 if [ -n "${OLD_MIN:-}" ] && [ "$OLD_MIN" != "$MIN" ]; then
 	esc=$(printf '%s' "$OLD_MIN" | sed 's/\./\\./g')
-	echo "-- Remaining mentions of the old minimum ($OLD_MIN) in PHP files and READMEs"
-	grep_own "(^|[^0-9.])$esc([^0-9]|$)"
-	(cd "$TARGET" && grep -nE "(^|[^0-9.])$esc([^0-9]|$)" README.md readme.txt CONTRIBUTING.md 2>/dev/null) || true
+	echo "-- Remaining mentions of the old minimum ($OLD_MIN) in every tracked text file"
+	echo "   (skips vendor, vendor-prefixed, node_modules, dist, build, lock files and changelogs; first 80 hits)"
+	echo "   Update each hit that states the supported PHP version: docs sites, Playground blueprints, release or build"
+	echo "   Composer files, and comments. Leave changelog history and advisory notes alone."
+	(cd "$TARGET" && { git ls-files -z 2>/dev/null | grep -z . >/dev/null && git ls-files -z || find . -type f -not -path './.git/*' -print0; } \
+		| grep -zvE '(^|/)(vendor|vendor-prefixed|node_modules|dist|build)/|(^|/)(composer\.lock|package-lock\.json|yarn\.lock)$|(^|/)(CHANGELOG|changelog)' \
+		| xargs -0 grep -InE "(^|[^0-9.])$esc([^0-9]|$)" 2>/dev/null | cut -c1-200 | head -80) || true
 fi
 
 # ---------------------------------------------------------------------------
