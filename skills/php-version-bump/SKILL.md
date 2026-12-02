@@ -82,7 +82,13 @@ Keep the diff to the version bump and the fixes it needs.
 
 - **Main file `Requires PHP`:** set to `<min>`. Also update the bootstrap guard to `<min>`: the function that returns the minimum, or the literal in `version_compare( PHP_VERSION, … )`. **Keep the guard.** It protects sites still on an older PHP.
 - **`readme.txt` and theme `style.css` `Requires PHP`:** set to `<min>`. If the script reports `MISSING`, add the line to the header block, next to `Requires at least` and matching the block's alignment.
-- **README and docs** that state the supported PHP versions: update them.
+- **Every other place that states the supported PHP version.** Work through the script's "Remaining mentions of the old minimum" list, which covers every tracked text file, and update each hit that states the supported version:
+  - README and docs, including a separate docs site folder
+  - Playground or other blueprints (`.github/blueprints/*.json`)
+  - release or build Composer files (for example `bin/composer-release.json`)
+  - comments that describe the old minimum
+
+  Leave changelog history and advisory notes alone. If a hit is unclear, list it in the summary instead of guessing.
 - **`composer.json` `require.php`:** raise the lower bound to `<min>` in the existing style (`>=7.4` becomes `>=<min>`; `^7.4 || ^8.0` becomes `^<min>`). Don't add an upper bound. If it is absent, add `">=<min>"` only when the project has runtime `require` packages; otherwise list adding it as optional in the summary.
 - **`config.platform.php`:** if set, change it to `<min>` in the same format. If it's absent, leave it absent, unless the step 6 install check on `<min>` fails because the lock was resolved on a newer PHP.
 - **`composer.lock`:** refresh it only when it needs it:
@@ -126,7 +132,7 @@ Default: leave `CHANGELOG.md` alone and put the entry text in the summary for th
 
 ## 6. Verify
 
-1. **Re-run `scripts/check.sh`.** Own-code findings should be gone, and the lock should install on `<min>` and `<max>`.
+1. **Re-run `scripts/check.sh`.** Own-code findings should be gone, and the lock should install on `<min>` and `<max>`. The old-minimum list should hold only changelog-style history and advisory notes. The script compares against `HEAD`, so run it before you commit, or point it at the base branch.
 2. **Tests on `<min>` and `<max>`, runtime check on `<max>`:** follow [runtime-checks.md](references/runtime-checks.md).
    - Compare with the step 3 baseline.
    - A failure that was already there before your changes is pre-existing. Report it as such; don't fix it in this change.
