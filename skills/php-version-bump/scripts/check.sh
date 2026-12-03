@@ -128,10 +128,12 @@ HDR_FILES=$(cd "$TARGET" && ls -- *.php style.css readme.txt readme.md README.md
 MAIN=$(cd "$TARGET" && grep -lE '^[[:space:]*]*(Plugin|Theme) Name:' -- *.php style.css 2>/dev/null | head -1)
 echo "Main file: ${MAIN:-NOT FOUND (no Plugin Name or Theme Name header at the top level)}"
 
-for f in ${MAIN:-} readme.txt; do
-	[ -f "$TARGET/$f" ] || continue
-	grep -qEi '^[[:space:]*#]*Requires PHP:' "$TARGET/$f" || echo "MISSING: $f has no 'Requires PHP:' line (add one, set to $MIN)"
-done
+if [ -n "${MAIN:-}" ] && ! grep -qEi '^[[:space:]*#]*Requires PHP:' "$TARGET/$MAIN"; then
+	echo "MISSING: $MAIN has no 'Requires PHP:' line (add one, set to $MIN)"
+fi
+if [ -f "$TARGET/readme.txt" ] && ! grep -qEi '^Requires PHP:' "$TARGET/readme.txt"; then
+	echo "readme.txt has no 'Requires PHP:' line: leave it that way (the main file header is the source)"
+fi
 CUR_MIN=$(cd "$TARGET" && grep -hEi '^[[:space:]*#]*Requires PHP:' -- ${MAIN:-/dev/null} 2>/dev/null | head -1 | grep -Eo '[0-9]+\.[0-9]+' | head -1)
 # The minimum before any edits: the committed header when this is a git repo.
 OLD_MIN=$(git -C "$TARGET" show "HEAD:${MAIN:-none}" 2>/dev/null | grep -Ei '^[[:space:]*#]*Requires PHP:' | head -1 | grep -Eo '[0-9]+\.[0-9]+' | head -1)
@@ -153,6 +155,19 @@ if [ -f "$TARGET/composer.json" ] && have php; then
 		} else {
 			echo "composer.lock:        (not committed)\n";
 		}
+		$all = ($j["require"] ?? []) + ($j["require-dev"] ?? []);
+		echo "phpcompatibility/php-compatibility constraint: ", $all["phpcompatibility/php-compatibility"] ?? "(not required directly)", "\n";
+		echo "Dev-branch constraints (a moved branch can block the lock refresh; prefer a tagged release):\n";
+		$n = 0;
+		foreach ($all as $p => $c) { if (preg_match("/(^|\\s|\\|)dev-/", $c)) { echo "  $p: $c\n"; $n++; } }
+		if (!$n) echo "  (none)\n";
+		echo "Exact pins and audit ignores (held back for the old minimum if their reason says so; read the comments near them):\n";
+		$n = 0;
+		foreach ($all as $p => $c) { if (preg_match("/^v?\\d+\\.\\d+\\.\\d+$/", $c)) { echo "  pin $p: $c\n"; $n++; } }
+		foreach ((array) ($j["config"]["audit"]["ignore"] ?? []) as $k => $v) {
+			echo "  audit ignore ", is_int($k) ? (is_array($v) ? json_encode($v) : $v) : "$k: " . (is_array($v) ? json_encode($v) : $v), "\n"; $n++;
+		}
+		if (!$n) echo "  (none)\n";
 	' "$TARGET/composer.json" "$TARGET/composer.lock"
 fi
 
@@ -175,11 +190,57 @@ else
 	echo "(no .github/workflows)"
 fi
 
-if [ -n "${OLD_MIN:-}" ] && [ "$OLD_MIN" != "$MIN" ]; then
+if [ -n "${OLD_MIN:-}" ] && [ "$OLD_MIN" != "$MIN" ] && valid_version "$OLD_MIN" \
+	&& [ "$(vnum "$OLD_MIN")" -lt "$(vnum "$MIN")" ]; then
 	esc=$(printf '%s' "$OLD_MIN" | sed 's/\./\\./g')
-	echo "-- Remaining mentions of the old minimum ($OLD_MIN) in PHP files and READMEs"
-	grep_own "(^|[^0-9.])$esc([^0-9]|$)"
-	(cd "$TARGET" && grep -nE "(^|[^0-9.])$esc([^0-9]|$)" README.md readme.txt CONTRIBUTING.md 2>/dev/null) || true
+	# Versions after the old minimum and below the new one, matched only as "PHP x.y"
+	# (8.0 and 8.1 for 7.4 -> 8.2), to catch comments about their behaviour.
+	between=$(MAX=$MIN MIN=$OLD_MIN versions_in_range 2>/dev/null | sed '1d;$d' | sed 's/\./\\./g' | paste -sd '|' -)
+	pattern="(^|[^0-9.])$esc([^0-9]|$)"
+	[ -n "$between" ] && pattern="$pattern|PHP[ _-]?v?($between)([^0-9]|$)"
+	echo "-- Remaining mentions of the old minimum ($OLD_MIN${between:+, or PHP $(echo "$between" | sed 's/\\//g; s/|/, /g')}) in every tracked text file"
+	echo "   (skips vendor, vendor-prefixed, node_modules, dist, build, lock files and changelogs; first 80 hits)"
+	echo "   Update each hit that states the supported PHP version: docs sites, Playground blueprints, release or build"
+	echo "   Composer files, and comments. A comment about old-PHP behaviour usually marks a workaround to remove,"
+	echo "   tests included. Leave changelog history and advisory notes alone."
+	(cd "$TARGET" && { git ls-files -z 2>/dev/null | grep -z . >/dev/null && git ls-files -z || find . -type f -not -path './.git/*' -print0; } \
+		| grep -zvE '(^|/)(vendor|vendor-prefixed|node_modules|dist|build)/|(^|/)(composer\.lock|package-lock\.json|yarn\.lock)$|(^|/)(CHANGELOG|changelog)' \
+		| xargs -0 grep -InE "$pattern" 2>/dev/null | cut -c1-200 | head -80) || true
+fi
+
+echo "-- Playground blueprints (preferredVersions.php)"
+(cd "$TARGET" && { git ls-files -z -- '*blueprint*.json' 2>/dev/null | grep -z . >/dev/null && git ls-files -z -- '*blueprint*.json' \
+	|| find . -name '*blueprint*.json' -not -path './node_modules/*' -not -path './vendor/*' -print0; } \
+	| xargs -0 grep -HnE '"php"[[:space:]]*:' 2>/dev/null) || echo "(none found)"
+
+# The WordPress minimum, stated in the header and repeated elsewhere. Lines
+# that disagree with the header are stale; the header itself is never changed.
+WP_MIN=$(cd "$TARGET" && grep -hEi '^[[:space:]*#]*Requires at least:' -- ${MAIN:-/dev/null} 2>/dev/null | head -1 | grep -Eo '[0-9]+\.[0-9]+' | head -1)
+WP_SRC=${MAIN:-main file}
+if [ -z "$WP_MIN" ] && [ -f "$TARGET/readme.txt" ]; then
+	WP_MIN=$(grep -hEi '^Requires at least:' "$TARGET/readme.txt" | head -1 | grep -Eo '[0-9]+\.[0-9]+' | head -1)
+	WP_SRC=readme.txt
+fi
+if [ -n "$WP_MIN" ]; then
+	echo "-- WordPress minimum: $WP_SRC says $WP_MIN. Lines below state another version: align the ones that state the plugin's minimum; list the rest in the summary"
+else
+	echo "-- WordPress minimum: no 'Requires at least' found in the main file or readme.txt"
+fi
+if [ -n "${WP_MIN:-}" ]; then
+	wp_esc=$(printf '%s' "$WP_MIN" | sed 's/\./\\./g')
+	{
+		# readme.txt header and description, stopping before the changelog.
+		[ -f "$TARGET/readme.txt" ] && awk '/^== *(Changelog|Upgrade Notice)/{exit} {print FILENAME":"FNR":"$0}' "$TARGET/readme.txt" \
+			| sed "s#^$TARGET/##" | grep -Ei 'Requires at least:|WordPress[^0-9]{0,40}[0-9]+\.[0-9]+'
+		(cd "$TARGET" && grep -nEi 'Requires at least:|Description:.*WordPress[^0-9]{0,40}[0-9]+\.[0-9]+' -- ${MAIN:-/dev/null} 2>/dev/null | sed "s#^#$MAIN:#")
+		(cd "$TARGET" && git ls-files -- '*.md' 2>/dev/null | grep -vEi '(^|/)(vendor|node_modules|dist|build)/|changelog' \
+			| tr '\n' '\0' | xargs -0 grep -nEi 'WordPress[^0-9]{0,40}[0-9]+\.[0-9]+(\.[0-9]+)?\+' 2>/dev/null)
+		(cd "$TARGET" && grep -rnE 'minimum_supported_wp_version' --include='*.xml' --include='*.xml.dist' --include='*.dist' \
+			--exclude-dir=vendor --exclude-dir=node_modules . 2>/dev/null | sed 's#^\./##')
+		# Guard functions and validators that hold a WordPress minimum.
+		grep_own -i -A3 'function[[:space:]]+[a-z0-9_]*(min[a-z_]*_wp|wp_min|wp[a-z_]*_requirement|wordpress[a-z_]*(min|requirement))|set_wp_min' \
+			| grep -E "['\"][0-9]+\.[0-9]+"
+	} | grep -vE "(^|[^0-9.])$wp_esc([^0-9]|$)" | cut -c1-200 || true
 fi
 
 # ---------------------------------------------------------------------------
@@ -218,6 +279,10 @@ if [ "$(vnum "$MAX")" -ge 805 ]; then
 	echo "-- setAccessible() calls (no-op since 8.1, deprecated in 8.5, not flagged by PHPCompatibility)"
 	grep_own 'setAccessible[[:space:]]*\('
 fi
+echo "-- Polyfill packages and static-analysis stubs (removable when they only cover PHP below $MIN)"
+(cd "$TARGET" && grep -nEi 'symfony/polyfill-php[0-9]+|php-?[0-9]+-stubs|polyfill' \
+	composer.json phpstan.neon phpstan.neon.dist phpstan.dist.neon psalm.xml psalm.xml.dist 2>/dev/null \
+	| grep -viE 'yoast/phpunit-polyfills') || echo "(none found)"
 
 # ---------------------------------------------------------------------------
 section "3. PHPCompatibility (testVersion $MIN-$MAX)"

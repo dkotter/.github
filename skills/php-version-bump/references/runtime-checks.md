@@ -60,7 +60,7 @@ Use the wp-env development site (not the tests site), started on `<max>`.
 
 ## Permanent compatibility check
 
-Recommend this as a follow-up for maintainers to decide; don't add it as part of the bump. It installs PHPCompatibility 10 outside the project, because the 10.x pre-releases need PHPCS 4 while WPCS 3 needs PHPCS 3. Pin the actions to commit SHAs the way the repo's other workflows do.
+Recommend this as a follow-up for maintainers to decide; don't add it as part of the bump. It installs PHPCompatibility 10 outside the project, because the newest 10.x pre-releases need PHPCS 4 while WPCS 3 needs PHPCS 3. (A project on PHPCS 3 can instead pin `10.0.0-alpha2`, which allows PHPCS 3 and 4: see step 5a.) Pin the actions to commit SHAs the way the repo's other workflows do.
 
 ```yaml
 name: PHP Compatibility
